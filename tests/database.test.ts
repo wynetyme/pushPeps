@@ -292,3 +292,23 @@ test('push queue leases prevent concurrent workers claiming the same delivery', 
   assert.equal(first.rows.length, 1);
   assert.equal(second.rows.length, 0);
 });
+
+test('maximum-length request instructions and progress notes remain valid', async () => {
+  await actor(admin);
+  const id = randomUUID();
+  await mutate(
+    'create_task',
+    { product_id: product, quantity: 10, instructions: 'a'.repeat(2000) },
+    id,
+  );
+  await actor(labeler);
+  await mutate('update_task', {
+    id,
+    version: 1,
+    status: 'in_progress',
+    progress: 1,
+    note: 'b'.repeat(2000),
+  });
+  const row = await scalar(`select instructions from public.tasks where id='${id}'`);
+  assert.equal(String(row!.instructions).length, 2000);
+});

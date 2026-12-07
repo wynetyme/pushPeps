@@ -255,7 +255,7 @@ begin
       values(entity,prod.id,(p_payload->>'quantity')::integer,coalesce(p_payload->>'priority','normal'),coalesce(p_payload->>'instructions',''),actor,actor);
     insert into public.task_events(task_id,actor_id,action) values(entity,actor,'created');
     insert into public.notifications(kind,title,body,product_id,task_id,actor_id)
-      values('request',case when p_payload->>'priority'='urgent' then 'Urgent: ' else '' end || 'Label ' || prod.name || ' · ' || prod.variant,coalesce(p_payload->>'quantity','More') || ' bottles requested. ' || coalesce(p_payload->>'instructions',''),prod.id,entity,actor);
+      values('request',case when p_payload->>'priority'='urgent' then 'Urgent: ' else '' end || 'Label ' || prod.name || ' · ' || prod.variant,left(coalesce(p_payload->>'quantity','More') || ' bottles requested. ' || coalesce(p_payload->>'instructions',''),2000),prod.id,entity,actor);
   when 'ack_task' then
     select * into task from public.tasks where id=entity for update;
     if not found then raise exception 'Request not found'; end if;
@@ -272,7 +272,7 @@ begin
     update public.tasks set status=task_state,progress=qty,updated_by=actor,updated_at=now(),version=version+1 where id=entity;
     insert into public.task_events(task_id,actor_id,action,note) values(entity,actor,task_state::text || ' · ' || qty || ' bottles',coalesce(p_payload->>'note',''));
     insert into public.notifications(kind,title,body,task_id,audience,actor_id)
-      values('progress','Labeling request updated',replace(task_state::text,'_',' ') || ' · ' || qty || ' bottles progress. ' || coalesce(p_payload->>'note',''),entity,'admin',actor);
+      values('progress','Labeling request updated',left(replace(task_state::text,'_',' ') || ' · ' || qty || ' bottles progress. ' || coalesce(p_payload->>'note',''),2000),entity,'admin',actor);
   when 'announce' then
     insert into public.notifications(id,kind,title,body,actor_id) values(entity,'announcement',trim(p_payload->>'title'),coalesce(p_payload->>'body',''),actor);
   when 'read_notification' then
