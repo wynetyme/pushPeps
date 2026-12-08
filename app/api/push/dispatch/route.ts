@@ -3,6 +3,7 @@ import * as webpush from 'web-push';
 import { NextResponse } from 'next/server';
 import { serviceClient } from '@/lib/server';
 import { allowedPushEndpoint } from '@/lib/validation';
+import { pushPayload } from '@/lib/push-payload';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 export async function POST(request: Request) {
@@ -28,6 +29,18 @@ export async function POST(request: Request) {
   const db = serviceClient();
   const { data: jobs, error } = await db.rpc('claim_push', { p_limit: 30 });
   if (error) return NextResponse.json({ error: 'Unable to claim deliveries' }, { status: 500 });
+  const notificationIds = [...new Set((jobs || []).map((job: { notification_id: string }) => job.notification_id))];
+  const { data: notices, error: noticesError } = notificationIds.length
+    ? await db.from('notifications').select('id,kind,title,body,actor_id').in('id', notificationIds)
+    : { data: [], error: null };
+  if (noticesError) return NextResponse.json({ error: 'Unable to load notifications' }, { status: 500 });
+  const actorIds = [...new Set((notices || []).map((notice) => notice.actor_id))];
+  const { data: actors, error: actorsError } = actorIds.length
+    ? await db.from('profiles').select('id,name').in('id', actorIds)
+    : { data: [], error: null };
+  if (actorsError) return NextResponse.json({ error: 'Unable to load reporters' }, { status: 500 });
+  const noticeById = new Map((notices || []).map((notice) => [notice.id, notice]));
+  const actorById = new Map((actors || []).map((actor) => [actor.id, actor.name]));
   const outcomes = await Promise.all(
     (jobs || []).map(
       async (job: {
@@ -46,10 +59,11 @@ export async function POST(request: Request) {
           await webpush.sendNotification(
             { endpoint: job.endpoint, keys: { p256dh: job.p256dh, auth: job.auth } },
             JSON.stringify({
-              title: 'PepUp · Team update',
-              body: 'There’s a new update in your team inbox.',
+              ...pushPayload(
+                noticeById.get(job.notification_id),
+                actorById.get(noticeById.get(job.notification_id)?.actor_id || ''),
+              ),
               tag: job.notification_id,
-              url: '/?tab=notifications',
             }),
             { TTL: 3600, timeout: 10000 },
           );

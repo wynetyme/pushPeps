@@ -10,7 +10,7 @@ An invite-only, mobile-first internal app for recording **bottles finished label
 - Positive whole-number bottle entries, person/time, optional lot and note, local-date range totals calculated in Postgres, and recent history.
 - Admin corrections with a required reason, immutable original quantity, replacement counted quantity, and an append-only correction/audit trail. Zero voids an entry.
 - Normal/urgent labeling requests, per-person acknowledgment, progress notes, status changes, and actor/time history.
-- Persistent notification inbox and independent unread state. Out of Stock transitions alert the team; same-state updates produce no duplicate alert. Labeling an Out of Stock product produces an admin review alert and does not change availability.
+- Persistent notification inbox and independent unread state. Out of Stock transitions alert the team and background push names the product and reporter; same-state updates produce no duplicate alert. Labeling an Out of Stock product produces an admin review alert and does not change availability.
 - Supabase Realtime subscriptions, visible connection state, refresh on reconnect/focus/reopen, and one-minute reconciliation.
 - Separate background push: service worker, opt-in subscriptions, durable queue, leased workers, provider retries, expired-device cleanup, and a Supabase Cron recovery job.
 - Individual accounts, invited-user password setup/reset, admin invitations/access management, RLS, and database-authorized write RPCs.
@@ -23,7 +23,7 @@ An invite-only, mobile-first internal app for recording **bottles finished label
 2. Open **SQL Editor → New query**. Paste and run the complete contents of [`supabase/migrations/202612070001_core.sql`](supabase/migrations/202612070001_core.sql) **once** in the new project. It creates the schema, functions, access policies, audit records, and Realtime publication membership.
 3. Under **Authentication → Sign In / Providers**, enable email/password and **turn off “Allow new users to sign up.”** Leave anonymous sign-in off. There is no public signup UI; newly created accounts also start inactive at the database level. User metadata is never trusted for roles.
 4. Configure a [custom SMTP provider](https://supabase.com/docs/guides/auth/auth-smtp) before inviting employees. Supabase’s default email service has restricted recipients/rate limits and is not suitable for a real team.
-5. Under **Project Settings → API / API Keys**, obtain the project URL, browser publishable key (or legacy anon key), and **server-only legacy service_role key**. The service role bypasses RLS: never expose it in a browser, commit it, or put it in any `NEXT_PUBLIC_` variable.
+5. Under **Project Settings → API Keys**, obtain the project URL, browser publishable key, and **server-only secret key**. The secret key bypasses RLS: never expose it in a browser, commit it, or put it in any `NEXT_PUBLIC_` variable.
 6. Keep the API’s default 1,000-row maximum or increase it. The app pages product/employee catalogs; history windows are bounded deliberately, and totals are calculated in SQL without a row cap.
 
 CLI alternative for repeatable development (requires the Supabase CLI and a logged-in account):
@@ -54,9 +54,9 @@ Copy the generated VAPID keys and random dispatcher secret into `.env.local` wit
 | `NEXT_PUBLIC_SUPABASE_URL`      | Your project URL                                                          |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Publishable or legacy anon key, **never** service role                    |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY`  | Public VAPID key from `npm run push:keys`                                 |
-| `SUPABASE_SERVICE_ROLE_KEY`     | Legacy service_role key; server only                                      |
+| `SUPABASE_SERVICE_ROLE_KEY`     | Supabase secret key (`sb_secret_…`); server only                           |
 | `VAPID_PRIVATE_KEY`             | Private VAPID key; server only                                            |
-| `VAPID_SUBJECT`                 | `mailto:you@yourcompany.com`, a real contact email                        |
+| `VAPID_SUBJECT`                 | `mailto:you@yourcompany.com` or an HTTPS contact URL                      |
 | `APP_URL`                       | `http://localhost:3000` locally; the final HTTPS Vercel URL in production |
 | `PUSH_DISPATCH_SECRET`          | The random value from `openssl rand -hex 32`; server only                 |
 
@@ -117,7 +117,7 @@ Only a trusted project owner should run that recovery query. After bootstrap, us
 3. Run [`supabase/push-setup.sql`](supabase/push-setup.sql) in the Supabase SQL Editor. It enables `pg_net` and `pg_cron`, adds an immediate dispatch trigger, and schedules a one-minute retry job. Rerunning it updates the named schedule and trigger.
 4. The production `/api/push/dispatch` URL must be reachable by Supabase. If Vercel Deployment Protection intercepts requests, configure a permitted automation path or use the production domain intended for your employees. Do not point the queue at a protected preview deployment.
 5. Each employee opens **Help & installation → Enable notifications** and accepts the browser prompt. On iPhone, do this inside the installed Home Screen app.
-6. With the app closed, send a test announcement from another admin session. Verify a generic “PepUp · Team update” notification arrives and opens the private inbox.
+6. With the app closed, have another admin mark a product Out of Stock. Verify the push names the product and reporting admin, then opens the private inbox. Other update types use a generic push message.
 
 The database creates per-device deliveries alongside each notification. Workers claim a maximum of 30 with row locks and a two-minute lease. Transient failures retry with backoff for up to eight attempts. Expired subscriptions are removed. Successful deliveries are recorded. Delivery is **at least once**; a worker crash after sending can redeliver, so notifications use a stable tag to coalesce duplicates on supported devices. Push delivery timing ultimately depends on the browser/OS. The database inbox does not depend on push permission or provider availability.
 
