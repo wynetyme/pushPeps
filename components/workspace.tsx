@@ -42,7 +42,7 @@ import {
   statusLabels,
   taskLabels,
 } from '@/lib/types';
-import { AuthScreen, Brand, SetupScreen } from './auth';
+import { AuthScreen, Brand, PinSettings, SetupScreen } from './auth';
 import { ActionDialog, DialogState } from './actions';
 import { InstallHelp } from './install';
 
@@ -108,6 +108,7 @@ export function Workspace() {
   const [noticeLimit, setNoticeLimit] = useState(50);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [install, setInstall] = useState(false);
+  const [pinSettings, setPinSettings] = useState(false);
   const [history, setHistory] = useState(false);
   const refreshVersion = useRef(0);
   const actionBusy = useRef(false);
@@ -397,7 +398,7 @@ export function Workspace() {
               Get the app <ChevronRight size={16} />
             </button>
           </div>
-          <button className="profile-button" onClick={() => setInstall(true)}>
+          <button className="profile-button" onClick={() => setPinSettings(true)}>
             <span className="avatar">{initials(profile.name)}</span>
             <span>
               <strong>{profile.name}</strong>
@@ -1162,6 +1163,15 @@ export function Workspace() {
         />
       )}
       {install && <InstallHelp demo={demo} onClose={() => setInstall(false)} />}
+      {pinSettings && !demo && (
+        <PinSettings
+          onClose={() => setPinSettings(false)}
+          onSaved={() => {
+            setToast('PIN sign-in saved.');
+            void refresh();
+          }}
+        />
+      )}
     </div>
   );
 }

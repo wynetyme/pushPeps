@@ -1457,6 +1457,13 @@ progress::-moz-progress-bar {
 .auth-box > .text-button {
   margin-top: 15px;
 }
+.auth-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 20px;
+}
 .auth-box .auth-note {
   font-size: 0.8rem;
   line-height: 1.8;

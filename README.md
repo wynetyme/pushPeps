@@ -1,6 +1,6 @@
 # PepUp · Team Operations
 
-An invite-only, mobile-first internal app for recording **bottles finished labeling**, managing product availability, and coordinating labeling work. Built with Next.js 16, TypeScript, Supabase Auth/Postgres/Realtime, and Web Push. Designed for Vercel.
+An admin-approved, mobile-first internal app for recording **bottles finished labeling**, managing product availability, and coordinating labeling work. Built with Next.js 16, TypeScript, Supabase Auth/Postgres/Realtime, and Web Push. Designed for Vercel.
 
 **Workflow confirmed:** an “addition” means **finishing labeling**, not receiving new bottles. Totals are labeled “bottles labeled”; they are never presented as on-hand inventory. Receipt tracking, sales deductions, and barcode scanning are outside this release. Task progress/completion never creates an addition. Availability remains admin-controlled, including after a new addition.
 
@@ -13,15 +13,15 @@ An invite-only, mobile-first internal app for recording **bottles finished label
 - Persistent notification inbox and independent unread state. Out of Stock transitions alert the team and background push names the product and reporter; same-state updates produce no duplicate alert. Labeling an Out of Stock product produces an admin review alert and does not change availability.
 - Supabase Realtime subscriptions, visible connection state, refresh on reconnect/focus/reopen, and one-minute reconciliation.
 - Separate background push: service worker, opt-in subscriptions, durable queue, leased workers, provider retries, expired-device cleanup, and a Supabase Cron recovery job.
-- Individual accounts, invited-user password setup/reset, admin invitations/access management, RLS, and database-authorized write RPCs.
+- First-time name-and-PIN registration, Admin approval, returning-user name picker, per-account PIN lockout, legacy email invitation sign-in, RLS, and database-authorized write RPCs.
 - Idempotent mutations, stale-edit detection, online-only saves, honest saved/failed states, and persisted unsent addition drafts.
 - Read-only sample interface at `/?demo=1`. No sample products are inserted into your database.
 
 ## 1. Create the Supabase project
 
 1. Create a project at [Supabase](https://supabase.com/dashboard). Save the database password in your password manager.
-2. Open **SQL Editor → New query**. Paste and run the complete contents of [`supabase/migrations/202612070001_core.sql`](supabase/migrations/202612070001_core.sql) **once** in the new project. It creates the schema, functions, access policies, audit records, and Realtime publication membership.
-3. Under **Authentication → Sign In / Providers**, enable email/password and **turn off “Allow new users to sign up.”** Leave anonymous sign-in off. There is no public signup UI; newly created accounts also start inactive at the database level. User metadata is never trusted for roles.
+2. Open **SQL Editor → New query**. Run [`supabase/migrations/202612070001_core.sql`](supabase/migrations/202612070001_core.sql) and then [`supabase/migrations/202612080001_pin_accounts.sql`](supabase/migrations/202612080001_pin_accounts.sql), in that order, once in a new project. They create the schema, access policies, PIN lockouts, audit records, and Realtime publication membership.
+3. Under **Authentication → Sign In / Providers**, enable email/password and **turn off “Allow new users to sign up.”** Leave anonymous sign-in off. The server creates PIN accounts, and their profiles start inactive until an Admin approves them. User metadata is never trusted for roles.
 4. Configure a [custom SMTP provider](https://supabase.com/docs/guides/auth/auth-smtp) before inviting employees. Supabase’s default email service has restricted recipients/rate limits and is not suitable for a real team.
 5. Under **Project Settings → API Keys**, obtain the project URL, browser publishable key, and **server-only secret key**. The secret key bypasses RLS: never expose it in a browser, commit it, or put it in any `NEXT_PUBLIC_` variable.
 6. Keep the API’s default 1,000-row maximum or increase it. The app pages product/employee catalogs; history windows are bounded deliberately, and totals are calculated in SQL without a row cap.
@@ -54,7 +54,7 @@ Copy the generated VAPID keys and random dispatcher secret into `.env.local` wit
 | `NEXT_PUBLIC_SUPABASE_URL`      | Your project URL                                                          |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Publishable or legacy anon key, **never** service role                    |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY`  | Public VAPID key from `npm run push:keys`                                 |
-| `SUPABASE_SERVICE_ROLE_KEY`     | Supabase secret key (`sb_secret_…`); server only                           |
+| `SUPABASE_SERVICE_ROLE_KEY`     | Supabase secret key (`sb_secret_…`); server only                          |
 | `VAPID_PRIVATE_KEY`             | Private VAPID key; server only                                            |
 | `VAPID_SUBJECT`                 | `mailto:you@yourcompany.com` or an HTTPS contact URL                      |
 | `APP_URL`                       | `http://localhost:3000` locally; the final HTTPS Vercel URL in production |
@@ -94,6 +94,8 @@ npm run bootstrap:admin -- you@company.com "Your Name"
 This is a one-time privileged setup command: it invites the address, activates the profile as admin, and records the bootstrap in the audit log. It refuses if an active admin already exists. Run it once; do not run several bootstrap processes simultaneously. No password is printed or stored by the script.
 
 Open the invitation email, choose a password of at least 12 characters, and sign in. In **Admin**, add your actual products and invite employees. Every invitation lets the admin choose Labeler or Admin. Invited employees follow the email link and set their own password. Admins cannot change their own access; another admin must do that.
+
+The sign-in screen also offers **First time here? Create a PIN**. A teammate enters a first name, last-name initial, and the same four-digit PIN twice. Their account appears in **Admin → Team access** as disabled; an Admin enables it before they can see inventory. Once approved, the teammate selects their name from the sign-in list and enters their PIN. A name can be used only once, so an Admin should resolve duplicates before approval. Existing invited users can sign in with email, then click their profile button to set up PIN sign-in; this keeps their email recovery method. Repeating that setup while signed in replaces their PIN. Five incorrect PIN attempts lock the account for 15 minutes. New account creation is limited to five attempts per network address per hour. PIN hashes and synthetic account emails are never readable by browser database clients.
 
 If an invitation email was sent but activation failed, the profile remains visible under Admin → Team access. Enable it there. If the first bootstrap was interrupted after sending the invitation, use the Supabase SQL Editor to finish the bootstrap for the exact email:
 
@@ -167,6 +169,8 @@ Browser sessions use the public key plus each employee’s access token. All tab
 Each mutation uses a UUID with a saved actor/command/payload/result receipt. Advisory transaction locks serialize retries; different payloads/users cannot reuse the receipt. Product and task edits use row locks and version checks, so stale changes are rejected for review. Additions are individual records rather than read/modify/write totals. Corrections preserve original quantity and actor.
 
 Service-role access exists only in server routes and the one-time bootstrap script. The invitation route validates the caller’s token and active Admin profile before using privileged Auth APIs. The dispatcher requires a separate constant-time-checked secret and validates push endpoints against supported provider domains. Push keys and subscription URLs are not exposed through browser database queries. The service worker does not cache authenticated API responses.
+
+PIN sign-in verifies a salted and peppered PIN hash server-side, then exchanges a one-time Supabase Auth token for an ordinary user session. The pepper uses `PUSH_DISPATCH_SECRET` with a separate derivation context. Keep that secret stable: rotating it invalidates PIN verification until affected users enroll new PINs through a signed-in email account or an owner-managed recovery process. Four-digit PINs are weaker than full passwords; Admin approval and attempt lockout are required safeguards.
 
 Privileged Supabase project owners can modify the database directly; the application cannot enforce its audit invariant against database administrators. Configure backups, restrict dashboard access, and review failed queue jobs as part of normal operation.
 

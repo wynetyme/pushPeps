@@ -36,6 +36,12 @@ before(async () => {
       'utf8',
     ),
   );
+  await db.exec(
+    await readFile(
+      new URL('../supabase/migrations/202612080001_pin_accounts.sql', import.meta.url),
+      'utf8',
+    ),
+  );
   await db.query(
     `insert into auth.users values($1,'admin@example.test','{"name":"Admin"}'),($2,'labeler@example.test','{"name":"Labeler"}'),($3,'outsider@example.test','{}')`,
     [admin, labeler, outsider],
@@ -311,4 +317,40 @@ test('maximum-length request instructions and progress notes remain valid', asyn
   });
   const row = await scalar(`select instructions from public.tasks where id='${id}'`);
   assert.equal(String(row!.instructions).length, 2000);
+});
+
+test('PIN details stay private and five attempts lock sign-in until reset', async () => {
+  await root();
+  await db.query(
+    "insert into public.pin_accounts(user_id,display_name,email,salt,pin_hash) values($1,'Admin A.','admin@example.test','salt','hash')",
+    [admin],
+  );
+  await actor(labeler);
+  await assert.rejects(db.query('select * from public.pin_accounts'), /permission denied/);
+  await root();
+  await db.exec('set role service_role');
+  for (let i = 0; i < 5; i++) {
+    const result = await db.query<{ allowed: boolean }>(
+      'select public.consume_pin_attempt($1) as allowed',
+      [admin],
+    );
+    assert.equal(result.rows[0].allowed, true);
+  }
+  const locked = await db.query<{ allowed: boolean }>(
+    'select public.consume_pin_attempt($1) as allowed',
+    [admin],
+  );
+  assert.equal(locked.rows[0].allowed, false);
+  await db.query('select public.clear_pin_attempts($1)', [admin]);
+  const unlocked = await db.query<{ allowed: boolean }>(
+    'select public.consume_pin_attempt($1) as allowed',
+    [admin],
+  );
+  assert.equal(unlocked.rows[0].allowed, true);
+  for (let i = 0; i < 6; i++) {
+    const result = await db.query<{ allowed: boolean }>(
+      "select public.consume_pin_registration('test-network') as allowed",
+    );
+    assert.equal(result.rows[0].allowed, i < 5);
+  }
 });
