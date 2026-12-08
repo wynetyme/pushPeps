@@ -23,6 +23,7 @@ export function demoSnapshot(): Snapshot {
     sku: r[2],
     unit: 'bottles',
     notes: i === 1 ? 'Prioritize this product in the next labeling run.' : '',
+    image_url: null,
     availability: r[3] as Product['availability'],
     availability_changed_by: demoUser.id,
     availability_changed_at: today,

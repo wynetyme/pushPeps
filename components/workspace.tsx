@@ -649,8 +649,8 @@ export function Workspace() {
                   {selectedProducts.map((p) => (
                     <article className="product-card" key={p.id}>
                       <div className="product-card-top">
-                        <span className={`product-glyph ${p.availability}`}>
-                          <FlaskConical size={24} strokeWidth={1.5} />
+                        <span className={`product-glyph ${p.availability} ${p.image_url ? 'with-image' : ''}`}>
+                          {p.image_url ? <img src={p.image_url} alt={`${p.name} ${p.variant}`} loading="lazy" /> : <FlaskConical size={24} strokeWidth={1.5} />}
                         </span>
                         <Status value={p.availability} />
                       </div>

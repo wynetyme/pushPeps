@@ -9,6 +9,7 @@ export type Product = {
   sku: string;
   unit: string;
   notes: string;
+  image_url: string | null;
   availability: Availability;
   availability_changed_by: string | null;
   availability_changed_at: string | null;
